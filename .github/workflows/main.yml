@@ -1,12 +1,9 @@
 name: CI
 
+# upstream's multi-compiler CI (external locale DLLs, not used for releases)
+# in this fork it only runs on demand; releases are built by release.yml
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
-# upstream's multi-compiler CI; this fork releases via release.yml
+  workflow_dispatch:
 
 defaults:
   run:

@@ -18,7 +18,7 @@
 // https://clang.llvm.org/docs/LanguageExtensions.html
 #include <intrin.h>
 
-#if defined(__aarch64__) || defined(_M_ARM64)
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM) || defined(__arm__)
 	#define NP2_TARGET_ARM		1
 	#define NP2_USE_SSE2		0
 	#define NP2_USE_AVX2		0

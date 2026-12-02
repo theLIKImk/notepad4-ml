@@ -210,7 +210,9 @@ def main():
     if code:
         sys.exit(1)
     print("MATEPATH OK", mexe, os.path.getsize(mexe), flush=True)
+
     # ---- package ----
+    import zipfile
     rel = os.path.join(ROOT, "build", "zig", "dist")
     os.makedirs(rel, exist_ok=True)
     arch = {"x86_64": "win64", "x86": "win32", "aarch64": "arm64", "thumb": "arm32"}[args.target]
