@@ -19,10 +19,6 @@ Based on upstream Notepad4 v26.10 (r6392, 7b269f54). Changes since 0.2.1:
 
 Portable, unpack and run. Single file: all 11 languages are built into `Notepad4-ML.exe`. Built by GitHub Actions.
 
-> [!IMPORTANT]
-> **AI-assisted development**: the changes in this fork were generated with AI involvement; review before production use and back up important files.
-> **Check upstream first**: if the problem also reproduces in official Notepad4, report it to [zufuliu/notepad4](https://github.com/zufuliu/notepad4). Only fork-specific issues (tabs, scrollbar marks, new-window behavior, edit-state memory) belong here.
-
 <details>
 <summary><a id="中文说明"></a><b>中文说明</b></summary>
 
@@ -42,9 +38,5 @@ Portable, unpack and run. Single file: all 11 languages are built into `Notepad4
 | `Notepad4-ML-0.2.2-arm32.zip` | ARM32，Windows 10 on ARM |
 
 免安装，解压即用。单文件：11 种语言全部内置于 `Notepad4-ML.exe`。由 GitHub Actions 构建。
-
-> [!IMPORTANT]
-> **AI 辅助开发**：本分支的改动由 AI 参与生成，请在生产环境使用前自行评估，重要文件请先备份。
-> **反馈前请先区分上游**：上游官方 Notepad4 也能复现的问题请到 [zufuliu/notepad4](https://github.com/zufuliu/notepad4) 反馈；仅本分支特有的问题（标签、滚动条标记、新窗口、编辑状态记忆）才在此反馈。
 
 </details>
