@@ -101,7 +101,7 @@ jobs:
     - name: Create release
       uses: softprops/action-gh-release@v2
       with:
-        name: Notepad4-ML ${{ replace(github.ref_name, 'v', '') }}
+        name: Notepad4-ML ${{ github.ref_name }}
         body_path: doc/release.md
         files: dist/*.zip
         fail_on_unmatched_files: true
