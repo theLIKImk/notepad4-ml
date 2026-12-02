@@ -147,6 +147,8 @@ static int bMarkOccurrences;
 // color of the match marks painted on the vertical scrollbar; CLR_INVALID means system highlight color
 COLORREF crScrollMarkColor = CLR_INVALID;
 int	iScrollMarkOpacity = 60;	// 0-100 percent
+// caret mark colour on the vertical scrollbar; CLR_INVALID = black
+COLORREF crScrollCaretColor = CLR_INVALID;
 int	iChangeHistoryMarker;
 EditAutoCompletionConfig autoCompletionConfig;
 int iSelectOption;
@@ -386,6 +388,9 @@ static bool	flagSingleFileInstance	= true;
 // when true, a second launch with a file sends it to the existing window as a new tab
 // (instead of opening a separate window with only that file); see ActivatePrevInst()
 static bool	bAppendFileAsTab	= false;
+// tabs: close a tab by double click, switch tabs with the mouse wheel over the tab bar
+static bool	bTabDoubleClickClose	= true;
+static bool	bTabWheelSwitch		= true;
 // when enabled, each tab remembers caret, scroll position and fold expand state,
 // restored on tab switch and (caret/scroll) when reopening the same file
 static bool	bRememberEditState	= true;
@@ -428,6 +433,7 @@ struct EditorTab {
 	WCHAR szPath[MAX_PATH];
 	EditFileVars fileVars;
 	PEDITLEXER pLexer;
+	int iLangIndex; // np2LexLangIndex of this tab; dialects sharing one lexer (css/scss, ts/tsx) differ only here
 	int iEncoding;
 	int iOriginalEncoding;
 	int iEolMode;
@@ -467,6 +473,8 @@ static void TabBarCreate(HWND hwnd) noexcept;
 static void TabBarUpdateFont() noexcept;
 static void TabBarUpdate() noexcept;
 static void TabBarResize(int cx, int &y, int &cy) noexcept;
+static void TabBarRelayout() noexcept;
+static void TabSplitAllToWindows() noexcept;
 static void TabBarItemText(int index, LPWSTR szName, int cchName) noexcept;
 static LRESULT CALLBACK TabBarDragProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam,
 	UINT_PTR uIdSubclass, DWORD_PTR dwRefData) noexcept;
@@ -1638,6 +1646,10 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
 		msg.wParam = MapVirtualKey((lParam >> 16) & 0xff, MAPVK_VSC_TO_VK);
 		return TranslateAccelerator(hwnd, hAccMain, &msg);
 	}
+
+	case APPM_TAB_SPLIT:
+		TabSplitAllToWindows();
+		break;
 
 	case APPM_TRAYMESSAGE:
 		switch (lParam) {
@@ -4633,6 +4645,12 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 		bOpenFileInNewWindow = !bOpenFileInNewWindow;
 		// apply immediately and persist, so the setting survives a restart
 		IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"OpenFileInNewWindow", bOpenFileInNewWindow, false);
+		if (bOpenFileInNewWindow) {
+			// deferred: the command may arrive while the menu is still open
+			PostMessage(hwnd, APPM_TAB_SPLIT, 0, 0);
+		} else {
+			TabBarRelayout();
+		}
 		break;
 
 	case IDM_SET_OPEN_FOLDER_MATEPATH:
@@ -5017,6 +5035,13 @@ LRESULT MsgNotify(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 		switch (pnmh->code) {
 		case SCN_UPDATEUI: {
 			const unsigned updated = scn->updated;
+			// the marks live on the vertical scroll bar (non-client area). Repainting
+			// the whole frame is not cheap, so only do it when something that changes
+			// the picture happened: scrolling (the system repaints the bar then,
+			// without WM_NCPAINT) or the caret moving to another line (caret mark).
+			if (EditScrollMarksNeedRepaint(updated)) {
+				EditRepaintScrollMarks(hwndEdit);
+			}
 			if (updated & ~(SC_UPDATE_V_SCROLL | SC_UPDATE_H_SCROLL)) {
 				UpdateToolbar();
 				if (updated & SC_UPDATE_LINE_COUNT) {
@@ -5598,6 +5623,15 @@ void LoadSettings() noexcept {
 		}
 	}
 	iScrollMarkOpacity = clamp(section.GetInt(L"ScrollMarkOpacity", 60), 0, 100);
+	crScrollCaretColor = CLR_INVALID;
+	{
+		WCHAR szColor[16];
+		section.GetString(L"ScrollCaretColor", L"", szColor);
+		int iColor;
+		if (szColor[0] == L'#' && HexStrToInt(szColor + 1, &iColor)) {
+			crScrollCaretColor = RGB((iColor >> 16) & 0xFF, (iColor >> 8) & 0xFF, iColor & 0xFF);
+		}
+	}
 
 	bViewWhiteSpace = section.GetBool(L"ViewWhiteSpace", false);
 	bViewEOLs = section.GetBool(L"ViewEOLs", false);
@@ -5882,6 +5916,11 @@ void SaveSettings(bool bSaveSettingsNow) noexcept {
 		section.SetStringEx(L"ScrollMarkColor", szColor, L"");
 	}
 	section.SetIntEx(L"ScrollMarkOpacity", iScrollMarkOpacity, 60);
+	if (crScrollCaretColor != CLR_INVALID) {
+		WCHAR szColor[16];
+		wsprintf(szColor, L"#%02X%02X%02X", GetRValue(crScrollCaretColor), GetGValue(crScrollCaretColor), GetBValue(crScrollCaretColor));
+		section.SetStringEx(L"ScrollCaretColor", szColor, L"");
+	}
 	section.SetBoolEx(L"ViewWhiteSpace", bViewWhiteSpace, false);
 	section.SetBoolEx(L"ViewEOLs", bViewEOLs, false);
 	section.SetIntEx(L"ShowCallTip", static_cast<int>(callTipInfo.showCallTip), ShowCallTip_None);
@@ -7570,6 +7609,12 @@ static void TabBarResize(int cx, int &y, int &cy) noexcept {
 	if (!hwndTabBar) {
 		return;
 	}
+	// "Always Open in New Window": every document lives in its own window, tabs are pointless
+	if (bOpenFileInNewWindow) {
+		ShowWindow(hwndTabBar, SW_HIDE);
+		return;
+	}
+	ShowWindow(hwndTabBar, SW_SHOWNOACTIVATE);
 	const int cyTab = TabBarHeight();
 	SetWindowPos(hwndTabBar, nullptr, 0, y, cx, cyTab, SWP_NOZORDER | SWP_NOACTIVATE);
 	y += cyTab;
@@ -7616,6 +7661,23 @@ static LRESULT CALLBACK TabBarDragProc(HWND hwnd, UINT umsg, WPARAM wParam, LPAR
 	UNREFERENCED_PARAMETER(dwRefData);
 
 	switch (umsg) {
+	case WM_LBUTTONDBLCLK:
+		// the control has CS_DBLCLKS, so the second press of a double click arrives here
+		if (bTabDoubleClickClose) {
+			POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+			TCHITTESTINFO hti = {};
+			hti.pt = pt;
+			const int index = TabCtrl_HitTest(hwnd, &hti);
+			bTabDragArmed = false;
+			if (index >= 0) {
+				// deferred: closing rebuilds the tab control's items, which must not happen
+				// while the control is inside its own window procedure (re-entrancy)
+				PostMessage(GetParent(hwnd), WM_COMMAND, MAKELONG(IDM_FILE_CLOSE, IDC_TABBAR), 0);
+			}
+			return 0;
+		}
+		break;
+
 	case WM_LBUTTONDOWN: {
 		const POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
 		TCHITTESTINFO hti = {};
@@ -7628,6 +7690,20 @@ static LRESULT CALLBACK TabBarDragProc(HWND hwnd, UINT umsg, WPARAM wParam, LPAR
 		}
 		break;
 	}
+
+	case WM_MOUSEWHEEL:
+		// wheel over the tab bar switches to the next/previous tab
+		if (bTabWheelSwitch && iTabCount > 1 && GetKeyState(VK_CONTROL) >= 0) {
+			const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+			if (delta != 0) {
+				// deferred for the same reason as the double click above: switching tabs
+				// rebuilds the tab control, unsafe from inside its own window procedure
+				const int cmd = delta > 0 ? IDM_TAB_PREV : IDM_TAB_NEXT;
+				PostMessage(GetParent(hwnd), WM_COMMAND, MAKELONG(cmd, IDC_TABBAR), 0);
+				return 0;
+			}
+		}
+		break;
 
 	case WM_PAINT: {
 		// let the tab control paint itself, then overlay the drop-target frame
@@ -7903,6 +7979,7 @@ static void TabSaveCurrent() noexcept {
 	tab.iOriginalEncoding = iOriginalEncoding;
 	tab.iEolMode = iCurrentEOLMode;
 	tab.pLexer = pLexCurrent;
+	tab.iLangIndex = np2LexLangIndex;
 	tab.fileVars = fvCurFile;
 	lstrcpyn(tab.szPath, szCurFile, COUNTOF(tab.szPath));
 	lstrcpyn(tab.szTitleExcerpt, szTitleExcerpt, COUNTOF(tab.szTitleExcerpt));
@@ -7940,7 +8017,6 @@ static void TabSyncCurrent() noexcept {
 static void TabRestoreCurrent() noexcept {
 	EditorTab &tab = editorTabs[iTabCurrent];
 	fvCurFile = tab.fileVars;
-	pLexCurrent = tab.pLexer;
 	iCurrentEncoding = tab.iEncoding;
 	iOriginalEncoding = tab.iOriginalEncoding;
 	iCurrentEOLMode = tab.iEolMode;
@@ -7950,6 +8026,17 @@ static void TabRestoreCurrent() noexcept {
 	iZoomLevel = tab.iZoom;
 	lstrcpyn(szCurFile, tab.szPath, COUNTOF(szCurFile));
 	lstrcpyn(szTitleExcerpt, tab.szTitleExcerpt, COUNTOF(szTitleExcerpt));
+	// The lexer, its properties and keywords belong to the document (Scintilla LexState), so
+	// SCI_SETDOCPOINTER already brought the right lexer back. The style table however belongs
+	// to the view (Editor::vs), it still holds the styles of the tab we just left: without
+	// applying this tab's styles, the restored document is painted with the other file's
+	// colors. bLexerChanged = FALSE keeps encoding, EOL and tab settings untouched.
+	pLexCurrent = tab.pLexer;
+	np2LexLangIndex = tab.iLangIndex;
+	Style_SetLexer(tab.pLexer, false);
+	// Style_SetLexer() skips these two when bLexerChanged is FALSE; both depend on the lexer.
+	InitAutoCompletionCache(tab.pLexer);
+	UpdateStatusBarCache(StatusItem_Lexer);
 	SciCall_SetZoom(tab.iZoom);
 	SciCall_SetReadOnly(tab.bReadOnlyMode);
 	SciCall_SetEOLMode(tab.iEolMode);
@@ -8044,6 +8131,7 @@ static bool TabNew() noexcept {
 	editorTabs[index].iEolMode = GetScintillaEOLMode(iDefaultEOLMode);
 	editorTabs[index].iZoom = iZoomLevel;
 	editorTabs[index].pLexer = pLexCurrent;
+	editorTabs[index].iLangIndex = np2LexLangIndex;
 	iTabCount = index + 1;
 	iTabCurrent = index;
 	FileLoad(static_cast<FileLoadFlag>(FileLoadFlag_DontSave | FileLoadFlag_New), L"");
@@ -8120,6 +8208,7 @@ static void TabInitFirst() noexcept {
 	editorTabs[0].doc = AsPointer<HANDLE>(SciCall(SCI_GETDOCPOINTER, 0, 0));
 	SciCall(SCI_ADDREFDOCUMENT, 0, AsInteger<LPARAM>(editorTabs[0].doc));
 	editorTabs[0].pLexer = pLexCurrent;
+	editorTabs[0].iLangIndex = np2LexLangIndex;
 	editorTabs[0].iEncoding = iCurrentEncoding;
 	editorTabs[0].iOriginalEncoding = iOriginalEncoding;
 	editorTabs[0].iEolMode = iCurrentEOLMode;
@@ -8846,6 +8935,37 @@ static bool TabMoveToWindow(HWND hwndTarget, int index) noexcept {
 
 	TabCloseMoved();
 	return true;
+}
+
+static void TabBarRelayout() noexcept {
+	// re-run the WM_SIZE layout with the real client size (tab bar visibility changed)
+	RECT rc;
+	GetClientRect(hwndMain, &rc);
+	SendMessage(hwndMain, WM_SIZE, SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
+}
+
+static void TabSplitAllToWindows() noexcept {
+	// LaunchNewWindow() hands the *current* document to the new process, so every tab
+	// is made current first and closed afterwards without asking (its content lives on
+	// in the new window). Unsaved text goes through a temporary file, no save prompt.
+	for (int i = iTabCount - 1; i >= 1; i--) {
+		// TabSwitchTo() reports false for the tab that is already current
+		if (i != iTabCurrent && !TabSwitchTo(i)) {
+			break;
+		}
+		if (!LaunchNewWindow(hwndMain, false)) {
+			break;
+		}
+		// only ever close a tab when another one stays in this window
+		if (iTabCount <= 1) {
+			break;
+		}
+		TabCloseMoved();
+	}
+	// what is left (one tab on success) is the tab that was current when splitting;
+	// a tab whose launch failed stays here as well
+	TabBarUpdate();
+	TabBarRelayout();
 }
 
 //=============================================================================

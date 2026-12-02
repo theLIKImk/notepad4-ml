@@ -8,7 +8,7 @@ Notepad4-ML 是基于 [Notepad4](https://github.com/zufuliu/notepad4) 的多标�
 为这个原本单文档的轻量编辑器增加了标签页与滚动条匹配标记。
 
   
-- **版本**：0.2.1
+- **版本**：0.2.2
 - **基于上游**：Notepad4 v26.10 (r6392, 7b269f54)
 - **上游基线提交**：`3afea94b18c469b95b504553a5ece1a9e4c57d9e`（2026-10-23）
 - **许可**：BSD 3-Clause，见 [LICENSE](LICENSE)（全文）与 [NOTICE](NOTICE)（上游版权与分支说明）  
@@ -64,7 +64,7 @@ Notepad4-ML 是基于 [Notepad4](https://github.com/zufuliu/notepad4) 的多标�
 
 ## 下载与使用
 
-Release 中提供 32 /64 位构建  
+Release 中提供 x64、x86、ARM64、ARM32 构建，由 GitHub Actions 从对应标签的源码构建  
 
 支持的语言：英语、简体中文、繁体中文、日语、韩语、德语、法语、意大利语、
 波兰语、葡萄牙语（巴西）、俄语、斯洛文尼亚语。
@@ -72,7 +72,13 @@ Release 中提供 32 /64 位构建
 
 ## 从源码构建
 
-本分支使用 zig + LLVM-MinGW 工具链构建（脚本不在本仓库内）。
+本分支使用 zig 0.15.1（zig c++，单文件，全部语言内链进 exe）构建：
+
+```text
+python build\zig\build.py --target x86_64 --out build\zig\x64
+```
+
+可选目标：`x86_64`、`x86`、`aarch64`、`thumb`。[GitHub Actions](https://github.com/theLIKImk/Notepad4-ML/actions) 运行的是同一脚本，见 `.github/workflows/release.yml`。
 上游原始的构建方式（MSVC / MinGW Makefile）依然可用，见
 [上游 Wiki](https://github.com/zufuliu/notepad4/wiki/Build-Notepad4)。
 

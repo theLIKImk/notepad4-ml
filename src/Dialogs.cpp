@@ -1351,19 +1351,25 @@ bool LongLineSettingsDlg(HWND hwnd) noexcept {
 //
 //
 extern COLORREF crScrollMarkColor;
+extern COLORREF crScrollCaretColor;
 extern int iScrollMarkOpacity;
 
 static COLORREF crScrollMarkColorSaved;
+static COLORREF crScrollCaretColorSaved;
 static int iScrollMarkOpacitySaved;
 
-static void SyncScrollMarkColorButton(HWND hwnd) noexcept {
+static COLORREF ScrollMarkDefaultColor(bool bCaret) noexcept {
+	// the colour actually painted when no custom colour is set (same rule as EditPaintScrollMarks)
+	return bCaret ? RGB(0, 0, 0) : GetSysColor(COLOR_HIGHLIGHT);
+}
+
+static void SyncScrollMarkColorButton(HWND hwnd, int nCtrl, COLORREF cr, bool bCaret) noexcept {
+	// always show the colour that is painted, also for the default one: the "default"
+	// button next to it carries the word, so the colour button must not repeat it
+	const COLORREF crShow = (cr == CLR_INVALID) ? ScrollMarkDefaultColor(bCaret) : cr;
 	WCHAR tch[32];
-	if (crScrollMarkColor == CLR_INVALID) {
-		lstrcpy(tch, L"Default");
-	} else {
-		wsprintf(tch, L"#%02X%02X%02X", GetRValue(crScrollMarkColor), GetGValue(crScrollMarkColor), GetBValue(crScrollMarkColor));
-	}
-	SetDlgItemText(hwnd, IDC_SCROLLMARK_COLOR, tch);
+	wsprintf(tch, L"#%02X%02X%02X", GetRValue(crShow), GetGValue(crShow), GetBValue(crShow));
+	SetDlgItemText(hwnd, nCtrl, tch);
 }
 
 static INT_PTR CALLBACK ScrollMarkSettingsDlgProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam) noexcept {
@@ -1373,34 +1379,44 @@ static INT_PTR CALLBACK ScrollMarkSettingsDlgProc(HWND hwnd, UINT umsg, WPARAM w
 	switch (umsg) {
 	case WM_INITDIALOG: {
 		crScrollMarkColorSaved = crScrollMarkColor;
+		crScrollCaretColorSaved = crScrollCaretColor;
 		iScrollMarkOpacitySaved = iScrollMarkOpacity;
 		WCHAR tchOpacity[16];
 		wsprintf(tchOpacity, L"%d", iScrollMarkOpacity);
 		SetDlgItemText(hwnd, IDC_SCROLLMARK_OPACITY, tchOpacity);
 		SendDlgItemMessage(hwnd, IDC_SCROLLMARK_OPACITY, EM_LIMITTEXT, 3, 0);
-		SyncScrollMarkColorButton(hwnd);
+		SyncScrollMarkColorButton(hwnd, IDC_SCROLLMARK_COLOR, crScrollMarkColor, false);
+		SyncScrollMarkColorButton(hwnd, IDC_SCROLLCARET_COLOR, crScrollCaretColor, true);
 		DarkMode_InitDialog(hwnd);
 	} return TRUE;
 
 	case WM_COMMAND:
 		switch (LOWORD(wParam)) {
-		case IDC_SCROLLMARK_COLOR: {
+		case IDC_SCROLLMARK_COLOR:
+		case IDC_SCROLLCARET_COLOR: {
+			const bool bCaret = LOWORD(wParam) == IDC_SCROLLCARET_COLOR;
+			COLORREF &crTarget = bCaret ? crScrollCaretColor : crScrollMarkColor;
 			static COLORREF custColors[16] = {};
 			CHOOSECOLORW cc = {};
 			cc.lStructSize = sizeof(cc);
 			cc.hwndOwner = hwnd;
-			cc.rgbResult = (crScrollMarkColor == CLR_INVALID) ? GetSysColor(COLOR_HIGHLIGHT) : crScrollMarkColor;
+			cc.rgbResult = (crTarget == CLR_INVALID) ? (bCaret ? RGB(0, 0, 0) : GetSysColor(COLOR_HIGHLIGHT)) : crTarget;
 			cc.lpCustColors = custColors;
 			cc.Flags = CC_FULLOPEN | CC_RGBINIT;
 			if (ChooseColorW(&cc)) {
-				crScrollMarkColor = cc.rgbResult;
-				SyncScrollMarkColorButton(hwnd);
+				crTarget = cc.rgbResult;
+				SyncScrollMarkColorButton(hwnd, bCaret ? IDC_SCROLLCARET_COLOR : IDC_SCROLLMARK_COLOR, crTarget, bCaret);
 			}
 		} break;
 
 		case IDC_SCROLLMARK_DEFAULTCOLOR:
 			crScrollMarkColor = CLR_INVALID;
-			SyncScrollMarkColorButton(hwnd);
+			SyncScrollMarkColorButton(hwnd, IDC_SCROLLMARK_COLOR, crScrollMarkColor, false);
+			break;
+
+		case IDC_SCROLLCARET_DEFAULTCOLOR:
+			crScrollCaretColor = CLR_INVALID;
+			SyncScrollMarkColorButton(hwnd, IDC_SCROLLCARET_COLOR, crScrollCaretColor, true);
 			break;
 
 		case IDOK: {
@@ -1417,6 +1433,7 @@ static INT_PTR CALLBACK ScrollMarkSettingsDlgProc(HWND hwnd, UINT umsg, WPARAM w
 
 		case IDCANCEL:
 			crScrollMarkColor = crScrollMarkColorSaved;
+			crScrollCaretColor = crScrollCaretColorSaved;
 			iScrollMarkOpacity = iScrollMarkOpacitySaved;
 			EndDialog(hwnd, IDCANCEL);
 			break;

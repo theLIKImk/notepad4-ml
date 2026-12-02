@@ -152,6 +152,8 @@ void	Edit_ReleaseResources() noexcept;
 void	EditCreate(HWND hwndParent) noexcept;
 void	EditInitScrollMarks(HWND hwnd) noexcept;
 void	EditInvalidateScrollMarks() noexcept;
+void	EditRepaintScrollMarks(HWND hwnd) noexcept;
+bool	EditScrollMarksNeedRepaint(unsigned updated) noexcept;
 void	EditSetNewText(LPCSTR lpstrText, DWORD cbText, size_t lineCount) noexcept;
 
 static inline void EditSetEmptyText() noexcept{

@@ -5468,6 +5468,7 @@ extern HANDLE idleTaskTimer;
 //
 extern COLORREF crScrollMarkColor;
 extern int iScrollMarkOpacity;
+extern COLORREF crScrollCaretColor;
 
 static COLORREF ScrollMarkBlendedColor() noexcept {
 	COLORREF fore = crScrollMarkColor;
@@ -5485,43 +5486,82 @@ static COLORREF ScrollMarkBlendedColor() noexcept {
 		(GetBValue(fore) * alpha + GetBValue(back) * (100 - alpha)) / 100);
 }
 
-static void EditPaintScrollMarks(HWND hwnd) noexcept {
-	if (SciCall_MarkerNext(0, MarkerBitmask_ScrollMark) < 0) {
-		return;
-	}
+// The vertical scroll bar is a real non-client scroll bar, but the Scintilla window
+// carries no WS_VSCROLL style, so GetScrollBarInfo() fails for it. Its rectangle is
+// simply the strip between the client area and the window frame on the right.
+// All coordinates are window coordinates (origin = top-left of the window frame).
+struct ScrollMarkBar {
+	RECT rcTrack{};		// track between the arrow buttons
+	RECT rcThumb{};		// current thumb
+};
 
-	SCROLLBARINFO sbi = {};
-	sbi.cbSize = sizeof(sbi);
-	if (!GetScrollBarInfo(hwnd, OBJID_VSCROLL, &sbi)) {
-		return;
+static bool GetScrollMarkBar(HWND hwnd, ScrollMarkBar &bar) noexcept {
+	if (!SciCall_GetVScrollBar()) {
+		return false;
 	}
-	if (sbi.rgstate[0] & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_UNAVAILABLE)) {
-		return;
-	}
-
-	RECT rcWindow;
+	RECT rcWindow, rcClient;
 	GetWindowRect(hwnd, &rcWindow);
-	RECT rcBar = {
-		sbi.rcScrollBar.left - rcWindow.left,
-		sbi.rcScrollBar.top - rcWindow.top,
-		sbi.rcScrollBar.right - rcWindow.left,
-		sbi.rcScrollBar.bottom - rcWindow.top,
-	};
+	GetClientRect(hwnd, &rcClient);
+	POINT pt = { 0, 0 };
+	ClientToScreen(hwnd, &pt);
+	const int offsetLeft = pt.x - rcWindow.left;
+	const int offsetTop = pt.y - rcWindow.top;
+	const int barWidth = (rcWindow.right - rcWindow.left) - rcClient.right - offsetLeft;
+	if (barWidth <= 0) {
+		return false;
+	}
 	const int arrowHeight = GetSystemMetrics(SM_CYVSCROLL);
-	rcBar.top += arrowHeight;
-	rcBar.bottom -= arrowHeight;
-	if (rcBar.bottom <= rcBar.top) {
+	const bool hBar = SciCall_GetHScrollBar();
+	const int hBarHeight = hBar ? GetSystemMetrics(SM_CYHSCROLL) : 0;
+
+	const int barLeft = offsetLeft + rcClient.right;
+	const int barTop = offsetTop;
+	const int barBottom = (rcWindow.bottom - rcWindow.top) - (hBar ? hBarHeight : 0);
+	bar.rcTrack = { barLeft, barTop + arrowHeight, barLeft + barWidth, barBottom - arrowHeight };
+	const int trackHeight = static_cast<int>(bar.rcTrack.bottom - bar.rcTrack.top);
+	if (trackHeight <= 0) {
+		return false;
+	}
+
+	// Scintilla's scroll bar units are display lines: first visible line, lines on
+	// screen, and the last display line of the document.
+	const int nPos = static_cast<int>(SciCall_GetFirstVisibleLine());
+	const int nPage = static_cast<int>(SciCall_LinesOnScreen());
+	// total number of display (visual) lines; with word wrap on, a document line that wraps
+	// counts several times. VisibleFromDocLine(lineCount) returns exactly that total.
+	const Sci_Line lastDisplayLine = SciCall_VisibleFromDocLine(SciCall_GetLineCount());
+	const int range = max(1, static_cast<int>(lastDisplayLine) + 1);
+	if (nPage <= 0) {
+		return false;
+	}
+
+	// Same thumb geometry the system uses: proportional to the page, but never
+	// smaller than the system minimum thumb size.
+	int thumbHeight = MulDiv(trackHeight, nPage, range);
+	thumbHeight = max(thumbHeight, GetSystemMetrics(SM_CYVTHUMB));
+	thumbHeight = min(thumbHeight, trackHeight);
+	const int scrollable = max(1, range - nPage);
+	const int thumbTop = static_cast<int>(bar.rcTrack.top) + MulDiv(trackHeight - thumbHeight, min(nPos, scrollable), scrollable);
+	bar.rcThumb = { bar.rcTrack.left, thumbTop, bar.rcTrack.right, thumbTop + thumbHeight };
+	return true;
+}
+
+// window y of a display line on the scroll bar: by its share of the document, so
+// it does not move while the thumb travels over it
+static int ScrollMarkLineY(const ScrollMarkBar &bar, Sci_Line displayLine, Sci_Line lastDisplayLine, int markHeight) noexcept {
+	const int trackHeight = static_cast<int>(bar.rcTrack.bottom - bar.rcTrack.top);
+	const int trackSpan = trackHeight - markHeight;
+	int y = static_cast<int>(bar.rcTrack.top) + static_cast<int>(static_cast<int64_t>(displayLine) * trackSpan / (lastDisplayLine > 0 ? lastDisplayLine : 1));
+	return clamp(y, static_cast<int>(bar.rcTrack.top), static_cast<int>(bar.rcTrack.bottom) - markHeight);
+}
+
+static void EditPaintScrollMarks(HWND hwnd) noexcept {
+	if (SciCall_GetLineCount() <= 1) {
 		return;
 	}
 
-	const Sci_Line lineCount = SciCall_GetLineCount();
-	if (lineCount <= 1) {
-		return;
-	}
-	// map marker lines through visible lines, so that marks sit at the same relative
-	// height as the content when some lines are folded (bug: folded blocks shifted marks)
-	const Sci_Line visibleCount = SciCall_VisibleFromDocLine(lineCount - 1) + 1;
-	if (visibleCount <= 1) {
+	ScrollMarkBar bar;
+	if (!GetScrollMarkBar(hwnd, bar)) {
 		return;
 	}
 
@@ -5529,51 +5569,165 @@ static void EditPaintScrollMarks(HWND hwnd) noexcept {
 	if (!hdc) {
 		return;
 	}
+	// draw inside the track only: never touch the arrow buttons. The marks are
+	// painted over the thumb, so the user always sees where the matches are.
+	HRGN hrgn = CreateRectRgnIndirect(&bar.rcTrack);
+	SelectClipRgn(hdc, hrgn);
 
-	const int barHeight = rcBar.bottom - rcBar.top;
-	const int markHeight = max(2, GetSystemMetrics(SM_CYVTHUMB) / 4);
-	HBRUSH brush = CreateSolidBrush(ScrollMarkBlendedColor());
-	for (Sci_Line line = SciCall_MarkerNext(0, MarkerBitmask_ScrollMark); line >= 0;
-		line = SciCall_MarkerNext(line + 1, MarkerBitmask_ScrollMark)) {
-		const Sci_Line displayLine = SciCall_VisibleFromDocLine(line);
-		const int y = rcBar.top + static_cast<int>(static_cast<int64_t>(displayLine) * barHeight / visibleCount);
-		const RECT rcMark = { rcBar.left + 1, y, rcBar.right - 1, y + markHeight };
-		FillRect(hdc, &rcMark, brush);
+	const int barWidth = static_cast<int>(bar.rcTrack.right - bar.rcTrack.left);
+	// centred strip, about half the bar width: clearly visible without hiding the bar
+	const int markWidth = max(2, barWidth / 2);
+	const int markLeft = static_cast<int>(bar.rcTrack.left) + (barWidth - markWidth) / 2;
+	const int markHeight = max(2, MulDiv(GetSystemMetrics(SM_CYVTHUMB), 1, 3));
+	// total number of display (visual) lines; with word wrap on, a document line that wraps
+	// counts several times. VisibleFromDocLine(lineCount) returns exactly that total.
+	const Sci_Line lastDisplayLine = SciCall_VisibleFromDocLine(SciCall_GetLineCount());
+
+	// 1) match marks. Many matches fall on the same pixel row or on adjacent ones;
+	// walk them once and fill each merged run with a single FillRect, so a file
+	// with thousands of matches costs a handful of calls.
+	const Sci_Line firstMark = SciCall_MarkerNext(0, MarkerBitmask_ScrollMark);
+	if (firstMark >= 0) {
+		HBRUSH brush = CreateSolidBrush(ScrollMarkBlendedColor());
+		int runTop = 0;
+		int runBottom = 0;
+		bool runOpen = false;
+		for (Sci_Line line = firstMark; line >= 0; line = SciCall_MarkerNext(line + 1, MarkerBitmask_ScrollMark)) {
+			const Sci_Line displayLine = SciCall_VisibleFromDocLine(line);
+			const int y = ScrollMarkLineY(bar, displayLine, lastDisplayLine, markHeight);
+			if (runOpen && y <= runBottom) {
+				// touches or overlaps the run being built: extend it
+				runBottom = max(runBottom, y + markHeight);
+				continue;
+			}
+			if (runOpen) {
+				const RECT rc = { markLeft, runTop, markLeft + markWidth, runBottom };
+				FillRect(hdc, &rc, brush);
+			}
+			runTop = y;
+			runBottom = y + markHeight;
+			runOpen = true;
+		}
+		if (runOpen) {
+			const RECT rc = { markLeft, runTop, markLeft + markWidth, runBottom };
+			FillRect(hdc, &rc, brush);
+		}
+		DeleteObject(brush);
 	}
-	DeleteObject(brush);
+
+	// 2) caret position, painted last so it stays on top of the match marks.
+	// Half as tall as the match marks; black unless the user picked a colour.
+	const Sci_Line caretLine = SciCall_LineFromPosition(SciCall_GetCurrentPos());
+	const int caretHeight = max(2, markHeight / 2);
+	const int caretY = ScrollMarkLineY(bar, SciCall_VisibleFromDocLine(caretLine), lastDisplayLine, caretHeight);
+	const COLORREF crCaret = (crScrollCaretColor == CLR_INVALID) ? RGB(0, 0, 0) : crScrollCaretColor;
+	HBRUSH brushCaret = CreateSolidBrush(crCaret);
+	const RECT rcCaret = { markLeft - 1, caretY, markLeft + markWidth + 1, caretY + caretHeight };
+	FillRect(hdc, &rcCaret, brushCaret);
+	DeleteObject(brushCaret);
+
+	SelectClipRgn(hdc, nullptr);
+	DeleteObject(hrgn);
 	ReleaseDC(hwnd, hdc);
 }
 
-// posted to repaint the marks after the system has repainted the scroll bar
-#define APPM_REPAINT_SCROLLMARKS	(WM_APP + 9)
+// Whether a view update changes the scroll bar marks: scrolling moves the thumb
+// under them, and the caret mark follows the caret line. Typing inside a line
+// without moving the caret to another line does not need a repaint.
+static Sci_Line iScrollMarkCaretLine = -1;
+
+bool EditScrollMarksNeedRepaint(unsigned updated) noexcept {
+	const Sci_Line caretLine = SciCall_LineFromPosition(SciCall_GetCurrentPos());
+	const bool caretMoved = caretLine != iScrollMarkCaretLine;
+	iScrollMarkCaretLine = caretLine;
+	return caretMoved || (updated & (SC_UPDATE_V_SCROLL | SC_UPDATE_H_SCROLL)) != 0;
+}
+
+// Repaint the scroll bar frame synchronously: the system paints the non-client
+// scroll bar inside this call, EditScrollMarkProc() paints the marks right after
+// it in the same message, so nothing can erase them in between (no flicker).
+void EditRepaintScrollMarks(HWND hwnd) noexcept {
+	// WM_NCPAINT with wParam = 1 repaints the frame only (the scroll bars live there),
+	// without invalidating the client area: much cheaper than RedrawWindow(RDW_FRAME),
+	// and the subclass paints the marks right after the system inside the same message.
+	SendMessage(hwnd, WM_NCPAINT, 1, 0);
+}
+
+// While the user drags the thumb, the system repaints the scroll bar from inside
+// its own modal loop; those repaints neither pass through WM_NCPAINT nor come with
+// a mouse message we can rely on. A short timer re-paints the marks during the
+// drag, which keeps them visible and lets them follow the thumb.
+#define ID_SCROLLMARK_TIMER		0xA003
+static constexpr UINT SCROLLMARK_TIMER_INTERVAL = 30;
+static constexpr UINT SCROLLMARK_LINGER = 150;
+static bool bScrollMarkDragActive = false;
+
+static void EditStartScrollMarkTimer(HWND hwnd) noexcept {
+	SetTimer(hwnd, ID_SCROLLMARK_TIMER, SCROLLMARK_TIMER_INTERVAL, nullptr);
+}
+
+static void EditStopScrollMarkTimer(HWND hwnd) noexcept {
+	KillTimer(hwnd, ID_SCROLLMARK_TIMER);
+	EditRepaintScrollMarks(hwnd);
+}
 
 static LRESULT CALLBACK EditScrollMarkProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam,
 	UINT_PTR uIdSubclass, DWORD_PTR dwRefData) noexcept {
 	UNREFERENCED_PARAMETER(uIdSubclass);
 	UNREFERENCED_PARAMETER(dwRefData);
 	switch (umsg) {
-	case WM_NCPAINT:
-	case WM_NCACTIVATE: {
+	case WM_NCPAINT: {
 		const LRESULT result = DefSubclassProc(hwnd, umsg, wParam, lParam);
 		EditPaintScrollMarks(hwnd);
 		return result;
 	}
 
-	case WM_PAINT:
+	case WM_PAINT: {
+		// last word: Scintilla and the system have both finished repainting by the end
+		// of WM_PAINT, so paint once more over whatever they left on the scroll bar
+		const LRESULT result = DefSubclassProc(hwnd, umsg, wParam, lParam);
+		EditPaintScrollMarks(hwnd);
+		return result;
+	}
+
+	case WM_NCLBUTTONDOWN:
+		// a press on the non-client area (the scroll bars) starts a thumb drag, a page
+		// step or an arrow click; all of them repaint the bar from a system loop
+		EditStartScrollMarkTimer(hwnd);
+		bScrollMarkDragActive = true;
+		break;
+
+	case WM_NCLBUTTONUP:
+	case WM_LBUTTONUP:
+	case WM_CAPTURECHANGED:
+	case WM_CANCELMODE:
+		// the system repaints the bar one last time after the drag ends, which would
+		// erase the marks: let the timer run a little longer and then stop itself
+		SetTimer(hwnd, ID_SCROLLMARK_TIMER, SCROLLMARK_LINGER, nullptr);
+		break;
+
+	case WM_TIMER:
+		if (wParam == ID_SCROLLMARK_TIMER) {
+			EditPaintScrollMarks(hwnd);
+			// a slow tick means the linger after the drag: last paint, then stop
+			if (!bScrollMarkDragActive) {
+				KillTimer(hwnd, ID_SCROLLMARK_TIMER);
+			}
+			return 0;
+		}
+		break;
+
 	case WM_VSCROLL:
-	case WM_HSCROLL:
-	case WM_MOUSEWHEEL:
-	case WM_SIZE: {
+	case WM_SIZE:
+	case WM_MOUSEWHEEL: {
+		// user scrolling by bar, wheel or resize: the system repaints the scroll bar
+		// without passing through WM_NCPAINT; repaint at once (synchronously, so
+		// nothing can flicker). Caret and keyboard changes arrive via SCN_UPDATEUI
+		// in the main window instead.
 		const LRESULT result = DefSubclassProc(hwnd, umsg, wParam, lParam);
-		// the scroll bar itself is repainted by the system after this message, so paint the
-		// marks from the next message loop iteration to keep them visible while scrolling
-		PostMessage(hwnd, APPM_REPAINT_SCROLLMARKS, 0, 0);
+		EditRepaintScrollMarks(hwnd);
 		return result;
 	}
-
-	case APPM_REPAINT_SCROLLMARKS:
-		EditPaintScrollMarks(hwnd);
-		return 0;
 	}
 
 	return DefSubclassProc(hwnd, umsg, wParam, lParam);
@@ -5585,7 +5739,7 @@ void EditInitScrollMarks(HWND hwnd) noexcept {
 
 void EditInvalidateScrollMarks() noexcept {
 	if (hwndEdit) {
-		RedrawWindow(hwndEdit, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE);
+EditRepaintScrollMarks(hwndEdit);
 	}
 }
 #define EditMarkAll_MeasuredSize		(1024*1024)

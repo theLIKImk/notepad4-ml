@@ -537,6 +537,18 @@ inline Sci_Line SciCall_SetFirstVisibleLine(Sci_Line displayLine) noexcept {
 	return SciCall(SCI_SETFIRSTVISIBLELINE, displayLine, 0);
 }
 
+inline Sci_Line SciCall_LinesOnScreen() noexcept {
+	return SciCall(SCI_LINESONSCREEN, 0, 0);
+}
+
+inline bool SciCall_GetVScrollBar() noexcept {
+	return SciCall(SCI_GETVSCROLLBAR, 0, 0) != 0;
+}
+
+inline bool SciCall_GetHScrollBar() noexcept {
+	return SciCall(SCI_GETHSCROLLBAR, 0, 0) != 0;
+}
+
 inline void SciCall_SetXOffset(Sci_Pixels xOffset) noexcept {
 	SciCall(SCI_SETXOFFSET, xOffset, 0);
 }

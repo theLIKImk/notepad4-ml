@@ -32,3 +32,8 @@ compile_commands.json
 *.plist
 *.orig
 *.log
+
+build/zig/*
+!build/zig/build.py
+build_zig/
+build_zig32/

@@ -7,7 +7,7 @@
 Notepad4-ML is a multi-tab fork based on [Notepad4](https://github.com/zufuliu/notepad4),
 adding tabs and scrollbar match markers to this originally single-document lightweight editor.
 
-- **Version**: 0.2.1
+- **Version**: 0.2.2
 - **Based on upstream**: Notepad4 v26.10 (r6392, 7b269f54)
 - **Upstream baseline commit**: `3afea94b18c469b95b504553a5ece1a9e4c57d9e` (2026-10-23)
 - **License**: BSD 3-Clause, see [LICENSE](LICENSE) (full text) and [NOTICE](NOTICE) (upstream copyright and fork notice)
@@ -59,14 +59,20 @@ Please include in the issue:
 
 ## Download and usage
 
-Releases provide 32/64-bit builds.
+Releases provide x64, x86, ARM64 and ARM32 builds, built by GitHub Actions from the tagged source.
 
 Supported languages: English, Simplified Chinese, Traditional Chinese, Japanese, Korean, German, French, Italian,
 Polish, Portuguese (Brazil), Russian, Slovenian.
 
 ## Building from source
 
-This fork is built with the zig + LLVM-MinGW toolchain (the scripts are not in this repository).
+This fork is built with zig 0.15.1 (zig c++, single file, all languages linked into the exe):
+
+```text
+python build\zig\build.py --target x86_64 --out build\zig\x64
+```
+
+Targets: `x86_64`, `x86`, `aarch64`, `thumb`. [GitHub Actions](https://github.com/theLIKImk/Notepad4-ML/actions) runs the same script; see `.github/workflows/release.yml`.
 The original upstream build methods (MSVC / MinGW Makefile) are still available; see the
 [upstream Wiki](https://github.com/zufuliu/notepad4/wiki/Build-Notepad4).
 
