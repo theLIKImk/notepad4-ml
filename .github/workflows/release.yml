@@ -60,6 +60,19 @@ jobs:
         python -c "import zipfile,glob,sys;zs=glob.glob(r'build\zig\dist\*.zip');sys.exit(1 if any('/locale/' in i.filename or 'Notepad4(' in i.filename for z in zs for i in zipfile.ZipFile(z).infolist()) else 0)" || exit /b 1
         for %%f in (build\zig\dist\*.zip) do @echo %%~nxf
 
+    - name: Asset name must carry the tag version
+      if: startsWith(github.ref, 'refs/tags/v')
+      shell: bash
+      run: |
+        ver="${GITHUB_REF_NAME#v}"
+        ls -l build/zig/dist
+        for f in build/zig/dist/*.zip; do
+          case "$(basename "$f")" in
+            Notepad4-ML-"$ver"-*.zip) ;;
+            *) echo "::error::asset name does not contain $ver: $f"; exit 1 ;;
+          esac
+        done
+
     - uses: actions/upload-artifact@v7
       with:
         name: Notepad4-ML-${{ matrix.arch }}
@@ -88,7 +101,7 @@ jobs:
     - name: Create release
       uses: softprops/action-gh-release@v2
       with:
-        name: Notepad4-ML ${{ github.ref_name }}
+        name: Notepad4-ML ${{ replace(github.ref_name, 'v', '') }}
         body_path: doc/release.md
         files: dist/*.zip
         fail_on_unmatched_files: true

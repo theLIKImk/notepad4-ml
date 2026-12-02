@@ -216,14 +216,14 @@ def main():
     rel = os.path.join(ROOT, "build", "zig", "dist")
     os.makedirs(rel, exist_ok=True)
     arch = {"x86_64": "win64", "x86": "win32", "aarch64": "arm64", "thumb": "arm32"}[args.target]
-    version = None
+    # same three numbers as VERSION_FILEVERSION in src/Version.h: MINOR.BUILD_NUM.REV
+    nums = {}
     with open(os.path.join(ROOT, "src", "VersionRev.h"), encoding="utf-8") as f:
         for line in f:
-            if line.startswith("#define VERSION_MINOR"):
-                version = line.split()[-1].strip()
-            elif line.startswith("#define VERSION_REV") and version is not None:
-                version = version + "." + line.split()[-1].strip()
-                break
+            parts = line.split()
+            if len(parts) == 3 and parts[0] == "#define":
+                nums[parts[1]] = parts[2]
+    version = ".".join(nums[k] for k in ("VERSION_MINOR", "VERSION_BUILD_NUM", "VERSION_REV"))
     stage = os.path.join(rel, "Notepad4-ML-%s-%s" % (version, arch))
     if os.path.exists(stage):
         shutil.rmtree(stage)
